@@ -4,12 +4,14 @@
 Installed as /usr/local/libexec/moonshine-bus-proxy, run by
 moonshine-bus-proxy.service.
 
-Moonshine launches its app with systemd's StartTransientUnit on the session
-bus, and anything that can make that call can run any command as the service
-user, outside any container. This proxy is the only bus the moonshine
-container gets: it forwards the calls moonshine makes (session/application.rs
-in moonshine v0.16.1), only for moonshine's unit and the Steam launcher, and
-refuses everything else with AccessDenied.
+Moonshine starts its applications itself, in its bubblewrap sandbox, so it
+no longer needs systemd. One call is left: the Steam application's
+pre_command (/etc/moonshine/stop-idle-steam) stops Steam between streams
+(moonshine-steam-idle.service), which runs outside the container. The real
+bus would let the container run anything as the service user, outside any
+container, so the moonshine container gets this proxy instead: it forwards
+StopUnit of that one unit and refuses everything else with AccessDenied.
+The sandbox hides the proxy's socket from the applications ([sandbox] hide).
 
 Usage: moonshine-bus-proxy LISTEN_PATH BUS_PATH
 """
@@ -30,33 +32,13 @@ log = logging.getLogger("moonshine-bus-proxy")
 class Policy:
     """What moonshine may do; the attribute names are match value patterns."""
 
-    UNIT = "moonshine-session.service"
-    UNIT_PATH = "/org/freedesktop/systemd1/unit/moonshine_2dsession_2eservice"
-    LAUNCHER = "/etc/moonshine/launch-steam"
-    SLICE = "moonshine.slice"
+    UNIT = "moonshine-steam-idle.service"
     BUS = "org.freedesktop.DBus"
     SYSTEMD = "org.freedesktop.systemd1"
     SYSTEMD_PATH = "/org/freedesktop/systemd1"
     MANAGER = "org.freedesktop.systemd1.Manager"
-    PROPERTIES = "org.freedesktop.DBus.Properties"
-    UNIT_INTERFACE = "org.freedesktop.systemd1.Unit"
 
 
-# The variables moonshine sets (make_envs) and launch-steam forwards. The unit
-# runs launch-steam and podman on the host, so anything else (LD_PRELOAD,
-# BASH_ENV, PATH, XDG_CONFIG_HOME for containers.conf, ...) is refused.
-ENV_NAMES = frozenset({
-    "PULSE_SERVER", "PULSE_RUNTIME_PATH", "DISPLAY", "WAYLAND_DISPLAY",
-    "ENABLE_FERRISCOPE_WSI", "DISABLE_GAMESCOPE_WSI", "DXVK_HDR",
-    "PROTON_USE_PIPEWIRE", "XDG_CURRENT_DESKTOP", "GAMESCOPE_WAYLAND_DISPLAY",
-    "STEAM_GAME_DISPLAY_0", "STEAM_GAMESCOPE_DYNAMIC_FPSLIMITER",
-    "STEAM_GAMESCOPE_HDR_SUPPORTED",
-    "MOONSHINE_CLIENT_WIDTH", "MOONSHINE_CLIENT_HEIGHT", "MOONSHINE_CLIENT_FRAMERATE",
-})
-# Variables moonshine sets that are only allowed with one value. Ferriscope
-# adds its runtime dir, which podman on the host would take as its own:
-# launch-steam resets it, and any other value is refused.
-ENV_VALUES = {"XDG_RUNTIME_DIR": "/run/moonshine"}
 
 METHOD_CALL, METHOD_RETURN, ERROR, SIGNAL = 1, 2, 3, 4
 NO_REPLY_EXPECTED = 0x1
@@ -286,73 +268,22 @@ def error_reply(call: Message, serial: int, reason: str) -> bytes:
     return bytes(w.buf + body.buf)
 
 
-def check_environment(entries: list) -> None:
-    for entry in entries:
-        name, sep, value = entry.partition("=")
-        match sep, ENV_VALUES.get(name):
-            case "=", None if name in ENV_NAMES:
-                continue
-            case "=", fixed if value == fixed:
-                continue
-            case _:
-                raise Refused(f"environment variable {name!r}")
-
-
-def check_transient_unit(name: str, mode: str, properties: list, aux: list) -> None:
-    if (name, mode, aux) != (Policy.UNIT, "replace", []):
-        raise Refused(f"transient unit {name!r} (mode {mode!r}, {len(aux)} aux units)")
-    seen = set()
-    for key, (sig, value) in properties:
-        if key in seen:
-            raise Refused(f"duplicate property {key}")
-        seen.add(key)
-        match key, sig, value:
-            case ("Type", "s", "exec") | ("Slice", "s", Policy.SLICE) \
-                    | ("CollectMode", "s", "inactive-or-failed") | ("TimeoutStopUSec", "t", _):
-                pass
-            case ("StandardOutput" | "StandardError", "s", "journal" | "null"):
-                pass
-            case ("Environment", "as", _):
-                check_environment(value)
-            # One command, the launcher; its arguments go to Steam inside the container
-            case ("ExecStart", "a(sasb)", [(Policy.LAUNCHER, [Policy.LAUNCHER, *_], _)]):
-                pass
-            case _:
-                raise Refused(f"property {key} ({sig}) = {value!r}")
-    if "ExecStart" not in seen:
-        raise Refused("transient unit without ExecStart")
-
 
 def check_call(msg: Message) -> None:
-    """Raise Refused unless msg is a call moonshine needs to make."""
+    """Raise Refused unless msg is the call the pre_command makes."""
     if msg.type != METHOD_CALL:
         raise Refused(f"message type {msg.type}")
     if UNIX_FDS in msg.fields:
         raise Refused("file descriptors")
     f = msg.fields
     match f.get(DESTINATION), f.get(INTERFACE), f.get(MEMBER):
-        case (Policy.BUS, Policy.BUS, "Hello" | "GetNameOwner" | "NameHasOwner" | "GetId" | "RemoveMatch"):
+        case (Policy.BUS, Policy.BUS, "Hello"):
             pass
-        case (Policy.BUS, Policy.BUS, "AddMatch"):
-            (rule,) = msg.args("s")
-            if "eavesdrop" in rule:
-                raise Refused(f"match rule {rule!r}")
         case (Policy.SYSTEMD, Policy.MANAGER, member) if f.get(PATH) != Policy.SYSTEMD_PATH:
             raise Refused(f"{member} on {f.get(PATH)}")
-        case (Policy.SYSTEMD, Policy.MANAGER, "Subscribe"):
-            msg.args("")
-        case (Policy.SYSTEMD, Policy.MANAGER, "GetUnit"):
-            if msg.args("s") != (Policy.UNIT,):
-                raise Refused(f"GetUnit {msg.args('s')}")
         case (Policy.SYSTEMD, Policy.MANAGER, "StopUnit"):
             if msg.args("ss") != (Policy.UNIT, "replace"):
                 raise Refused(f"StopUnit {msg.args('ss')}")
-        case (Policy.SYSTEMD, Policy.MANAGER, "StartTransientUnit"):
-            check_transient_unit(*msg.args("ssa(sv)a(sa(sv))"))
-        case (Policy.SYSTEMD, Policy.PROPERTIES, "Get"):
-            wanted = (Policy.UNIT_INTERFACE, "ActiveState")
-            if f.get(PATH) != Policy.UNIT_PATH or msg.args("ss") != wanted:
-                raise Refused(f"Get {msg.args('ss')} on {f.get(PATH)}")
         case _:
             raise Refused("not on the allowlist")
 

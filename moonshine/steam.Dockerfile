@@ -4,13 +4,17 @@ ARG FEDORA_VERSION=44
 ARG FEDORA_DIGEST=sha256:6f263feab9835fa01d3f8a944827da527aadbf1fee5ead10ad9b892b60d14608
 ARG BASE_IMAGE=registry.fedoraproject.org/fedora-minimal:${FEDORA_VERSION}@${FEDORA_DIGEST}
 # The moonshine image, for its WSI Vulkan layer (build moonshine.Dockerfile first)
-ARG MOONSHINE_IMAGE=localhost/moonshine/moonshine:patches
+ARG MOONSHINE_IMAGE=localhost/moonshine/moonshine:bwrap_patches
 
 FROM $MOONSHINE_IMAGE AS moonshine
 
 ########################################################
-# Steam as a moonshine app: connects to moonshine's Wayland/X11/PulseAudio
-# sockets on shared volumes. RHEL/UBI 10 ship no i686 packages at all, and
+# Steam as a moonshine app. In a stream, the moonshine container mounts this
+# image read-only at /apps/steam, and the Steam launcher runs it as the root
+# of a bwrap in moonshine's sandbox (scripts/moonshine-launch-steam.sh); its
+# ENV and ENTRYPOINT then don't apply, the launcher sets them. Between
+# streams it runs as a container of its own (scripts/moonshine-steam-idle.sh).
+# RHEL/UBI 10 ship no i686 packages at all, and
 # the Steam client still needs 32-bit glibc + graphics, so this is Fedora with
 # RPM Fusion nonfree (which packages Steam).
 FROM $BASE_IMAGE
@@ -24,6 +28,11 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         mesa-dri-drivers.i686 libwayland-client \
     && dnf clean all \
     && useradd --uid 1000 --user-group --create-home retro \
+    # Mountpoints for the launcher's bwrap, which can't create them in this
+    # image's read-only root: NVIDIA's userspace, the games disks, the
+    # generated resolv.conf
+    && mkdir -p /usr/nvidia /mnt/games \
+    && touch /etc/resolv.conf \
     # Steam's bootstrapper asks through zenity dialogs that nobody headless can
     # answer; the rpm requires it, so stub it out (as the GOW image does)
     && ln -sf /usr/bin/true /usr/bin/zenity
@@ -48,7 +57,7 @@ ENV LD_LIBRARY_PATH=/usr/nvidia/lib:/usr/nvidia/lib32 \
     __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS=/usr/nvidia/share/egl/egl_external_platform.d \
     GBM_BACKENDS_PATH=/usr/nvidia/lib/gbm \
     VK_DRIVER_FILES=/usr/nvidia/share/vulkan/icd.d/nvidia_icd.json \
-    XDG_RUNTIME_DIR=/run/moonshine
+    XDG_RUNTIME_DIR=/run/moonshine-runtime
 
 # From the GOW Steam image's gamescope session (gow apps/steam startup.sh):
 # keep games from minimizing when Steam's overlay takes focus, and have the

@@ -49,3 +49,42 @@ type moonshine_games_t;
 files_mountpoint(moonshine_games_t)
 fs_noxattr_type(moonshine_games_t)
 allow moonshine_games_t self:filesystem associate;
+
+########################################
+#
+# Moonshine starts its apps in its own bubblewrap sandbox, in the moonshine
+# container, so the Steam launcher runs there too. These types keep Steam
+# (moonshine_app, selinux/apps/moonshine_app.cil) and moonshine apart in one
+# container, as two containers did.
+
+# Moonshine's TLS key and certificate and the paired clients
+# (/etc/moonshine/state): moonshine writes them, no app type may read them.
+# container_file_t would not do: every container type may write it.
+type moonshine_state_t;
+files_type(moonshine_state_t)
+
+# The Steam launcher (/etc/moonshine/launch-steam), root's file on the host:
+# running it moves moonshine_container to moonshine_app
+# (moonshine_container.cil). Only root can change it.
+type moonshine_app_exec_t;
+files_type(moonshine_app_exec_t)
+
+# Steam's home (/var/lib/moonshine/steam-home): Steam (gow_sandbox,
+# moonshine_app) writes it, moonshine only reads it (the Steam scanner). The
+# pattern of moonshine_games_t, for a directory rather than a mount.
+type moonshine_steam_home_t;
+files_type(moonshine_steam_home_t)
+
+# /dev/cuse, and the uinput proxies moonshine makes through it
+# (/dev/moonshine-uinput-*), which the sandbox binds at /dev/uinput. Their
+# own types: /dev/cuse would otherwise be tty_device_t and the proxies
+# device_t, neither of which a container type should get.
+type moonshine_cuse_device_t;
+dev_node(moonshine_cuse_device_t)
+type moonshine_uinput_device_t;
+dev_node(moonshine_uinput_device_t)
+
+# The hidraw nodes of moonshine's pads (85-moonshine.rules sets it with
+# SECLABEL): other hidraw nodes are usb_device_t, as are raw USB devices.
+type moonshine_pad_device_t;
+dev_node(moonshine_pad_device_t)

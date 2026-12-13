@@ -1,7 +1,7 @@
 [Unit]
 Description=Moonshine (Moonlight streaming server)
-Requires=nvidia-driver-volume.service moonshine-runtime-volume.service moonshine-x11-volume.service moonshine-steam-home-volume.service moonshine-bus-proxy.service
-After=nvidia-driver-volume.service moonshine-runtime-volume.service moonshine-x11-volume.service moonshine-steam-home-volume.service moonshine-bus-proxy.service
+Requires=nvidia-driver-volume.service moonshine-runtime-volume.service moonshine-x11-volume.service moonshine-bus-proxy.service
+After=nvidia-driver-volume.service moonshine-runtime-volume.service moonshine-x11-volume.service moonshine-bus-proxy.service
 
 # Give up after 5 failed starts in 2 min (RestartSec=5 can't hit the default 10s window)
 StartLimitIntervalSec=120
@@ -18,58 +18,69 @@ Environment=MOONSHINE_LOG=warn,moonshine=info,moonshine_core=info
 ContainerName=%p
 HostName=%p
 # moonshine.just moonshine_tag
-Image=localhost/moonshine/moonshine:patches
+Image=localhost/moonshine/moonshine:bwrap_patches
+# Moonshine's streams. Steam, which moonshine starts in its sandbox in this
+# container, gets a network namespace of its own from pasta (launch-steam).
 Network=host
 
 # Container `moonshine` (1000) = the host service user, so /etc/moonshine,
 # the shared runtime volumes and the user bus line up. keep-groups passes on
-# the host user's render/wolf-input groups for the GPU and /dev/uinput, /dev/uhid.
+# the host user's render/wolf-input groups for the GPU and /dev/uinput,
+# /dev/uhid, /dev/cuse.
 UserNS=keep-id:uid=1000,gid=1000
 GroupAdd=keep-groups
 DropCapability=ALL
 NoNewPrivileges=true
-# container_t plus the GPU nodes and the bus proxy's socket
+# container_t plus the GPU nodes, uinput/uhid/cuse, bwrap's mounts, the bus
+# proxy's socket and the move to moonshine_app for the Steam launcher
 # (selinux/moonshine/moonshine_container.cil)
 SecurityLabelType=moonshine_container.process
+# bwrap mounts a new /proc for the sandbox, which the kernel refuses while
+# parts of the container's /proc are masked
+Unmask=/proc/*
+# steamwebhelper (Chromium) keeps its shared memory in /dev/shm, which the
+# sandbox shares: podman's 64m default leaves it under Chromium's 64MB minimum
+ShmSize=1g
 
-AddDevice=/dev/dri
-AddDevice=/dev/uinput
-AddDevice=/dev/uhid
-# NVIDIA device nodes only; userspace comes from the driver volume.
-# No nvidia-uvm-tools: it's for CUDA profilers, and labeled device_t.
-AddDevice=/dev/nvidia0
-AddDevice=/dev/nvidiactl
-AddDevice=/dev/nvidia-modeset
-AddDevice=/dev/nvidia-uvm
+# The host's /dev, not AddDevice= nodes: the pads' hidraw nodes and the uinput
+# proxies' CUSE nodes appear directly in /dev during a stream, and moonshine's
+# device helper binds them into the sandbox from here. Rootless podman has no
+# device cgroup either way: file mode (wolf, render, wolf-input) and the
+# SELinux types decide what opens.
+Volume=/dev:/dev
 Volume=/run/udev:/run/udev:ro
 Volume=nvidia-driver-vol:/usr/nvidia:ro
 
-# Config and the Steam launcher, read-only: systemd runs launch-steam on the
-# host, so the container must not be able to rewrite it (the bus proxy only
-# lets moonshine start that path). TLS key/cert and paired clients go in state/.
+# Config and the Steam launcher, read-only: launch-steam's label is the
+# entrypoint to moonshine_app, so the container must not be able to rewrite
+# it. TLS key/cert and paired clients go in state/ (moonshine_state_t, which
+# moonshine_app can't read; the sandbox hides it too).
 # No :z: rootless podman can't relabel root's files, selinux/moonshine/moonshine.fc labels them.
 Volume=/etc/moonshine:/etc/moonshine:ro
 Volume=/etc/moonshine/state:/etc/moonshine/state
-# Shared with the app container at the same paths: Wayland + PulseAudio
-# sockets (XDG_RUNTIME_DIR) and Xwayland's X11 socket
-Volume=moonshine-runtime.volume:/run/moonshine
+# Wayland + PulseAudio sockets (XDG_RUNTIME_DIR) and Xwayland's X11 socket
+Volume=moonshine-runtime.volume:/run/moonshine-runtime
 Volume=moonshine-x11.volume:/tmp/.X11-unix
-# Read-only, for the Steam scanner (installed games, box art); same path as
-# in the Steam container
-Volume=moonshine-steam-home.volume:/home/retro:ro
+# Steam's image, read-only, for the Steam launcher (moonshine.just loads it
+# into the service user's storage)
+Mount=type=image,source=localhost/moonshine/steam:latest,destination=/apps/steam
+# Steam's home. Read-write, because Steam runs in this container's sandbox,
+# but moonshine_steam_home_t (moonshine.fc) leaves moonshine itself only
+# read access (the Steam scanner: installed games, box art); moonshine_app
+# writes it. No :z: see /etc/moonshine.
+Volume=/var/lib/moonshine/steam-home:/home/retro
 # The scanner follows Steam's libraryfolders.vdf to the games disks' libraries.
 # :ro covers only this bind, not the disks mounted under it: moonshine_games_t
 # is what keeps them read-only here (selinux/moonshine/moonshine.te). Disks
 # mounted after moonshine starts show up on its next start.
 Volume=/var/mnt/games:/mnt/games:ro
 
-# Moonshine launches each app as a transient unit in the service user's
-# systemd manager (StartTransientUnit over the session bus); the app command
-# runs podman on the host. The real bus would let it run anything as the
-# service user, so it gets moonshine-bus-proxy instead, which only starts
-# and stops moonshine-session.service running /etc/moonshine/launch-steam.
+# For the Steam app's pre_command only (/etc/moonshine/stop-idle-steam),
+# which names the socket itself: moonshine-bus-proxy lets it stop Steam
+# between streams, and nothing else. No DBUS_SESSION_BUS_ADDRESS: moonshine
+# would ask the proxy for the user manager's environment (refused), and the
+# apps don't get the bus (the sandbox hides it).
 Volume=moonshine-bus.volume:/run/moonshine-bus
-Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/moonshine-bus/bus
 
 Environment=LD_LIBRARY_PATH=/usr/nvidia/lib
 Environment=__EGL_VENDOR_LIBRARY_DIRS=/usr/nvidia/share/glvnd/egl_vendor.d

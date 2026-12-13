@@ -1,0 +1,34 @@
+; What bwrap needs to build a sandbox, with no capabilities, in a rootless
+; container: a new procfs and devpts, its tmpfs root and /dev, read-only
+; remounts. Inherited by the types that run bwrap: gow_sandbox (Steam's
+; pressure-vessel), moonshine_container (moonshine's own sandbox) and
+; moonshine_app (the Steam launcher's bwrap, and pressure-vessel in it).
+; The container also needs --security-opt unmask=/proc/* (Unmask=).
+;
+; Checked: nested bwrap (bwrap in bwrap, what moonshine's start-up check
+; runs) works in a rootless keep-id container with these rules and the
+; unmask, and fails without either.
+(block bwrap_mounts
+	(blockabstract bwrap_mounts)
+
+	; A new procfs and devpts per sandbox, and read-only remounts (T2, T6)
+	(allow process proc_t (filesystem (mount remount unmount)))
+	(allow process devpts_t (filesystem (mount remount unmount)))
+	(allow process tmpfs_t (filesystem (remount)))
+	; bwrap's --dev-bind of device nodes (on the host's devtmpfs) then a
+	; per-mount flags remount. Remounting devtmpfs itself still needs
+	; CAP_SYS_ADMIN in the init user namespace.
+	(allow process device_t (filesystem (remount)))
+	; bwrap's last step detaches the old root (the container's overlay,
+	; container_file_t) in its own mount namespace. Denied silently: the
+	; container policy has dontaudit svirt_sandbox_domain mountpoint unmount.
+	(allow process container_file_t (filesystem (unmount)))
+
+	; bwrap's new root and /dev are fresh tmpfs mounts it builds and binds into
+	(allow process tmpfs_t (dir (getattr open read search write add_name remove_name create mounton)))
+
+	; The new devpts: its ptmx and ptys
+	(allow process devpts_t (dir (getattr open read search)))
+	(allow process devpts_t (chr_file (getattr open read write ioctl)))
+	(allow process ptmx_t (chr_file (getattr open read write ioctl)))
+)
