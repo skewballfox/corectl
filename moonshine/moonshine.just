@@ -1,8 +1,8 @@
 import? '../common.just'
 
-# Moonshine + a Steam app container (configs in moonshine/), run by the
+# Moonshine + a Steam app container (configs here), run by the
 # existing `wolf` service account (create it first with `just wolf setup-user`).
-# The archived Wolf stack (wolf.just, wolf/) uses the same ports, so `start`
+# The archived Wolf stack (Wolf/wolf.just, Wolf/wolf/) uses the same ports, so `start`
 # stops it first.
 
 # Moonshine source: the fork branch `patches`, upstream plus the kcmp(2)
@@ -22,7 +22,6 @@ ctl := auth + " systemctl --user -M wolf@"
 # commit), which pins the clone and makes a moved branch rebuild instead of
 # reusing the cached clone layer.
 # Build + sign the moonshine image (moonshine + the WSI Vulkan layer) at `ref`
-[working-directory('moonshine')]
 build-moonshine ref=moonshine_ref repo=moonshine_repo:
     just build-and-sign "moonshine/moonshine:{{ ref }}" \
         -f moonshine.Dockerfile \
@@ -32,7 +31,6 @@ build-moonshine ref=moonshine_ref repo=moonshine_repo:
 
 # Takes the WSI layer from the moonshine image, so build-moonshine runs first.
 # Build + sign the Steam image
-[working-directory('moonshine')]
 build-steam ref=moonshine_ref:
     just build-and-sign "{{ steam_tag }}" \
         -f steam.Dockerfile \
@@ -40,7 +38,6 @@ build-steam ref=moonshine_ref:
         -b "MOONSHINE_IMAGE=localhost/moonshine/moonshine:{{ ref }}"
 
 # Headless X server for Steam between streams (moonshine-xvfb.container)
-[working-directory('moonshine')]
 build-xvfb:
     just build-and-sign "{{ xvfb_tag }}" \
         -f xvfb.Dockerfile \
@@ -87,7 +84,7 @@ setup-firewall:
 # udev rules: /dev/uinput, /dev/uhid and moonshine's pads for wolf-input, all virtual input devices on seat9
 setup-udev:
     just wolf::setup-input-group
-    {{ auth }} install -m 0644 moonshine/udev/85-moonshine.rules /etc/udev/rules.d/85-moonshine.rules
+    {{ auth }} install -m 0644 udev/85-moonshine.rules /etc/udev/rules.d/85-moonshine.rules
     printf 'uinput\nuhid\n' | {{ auth }} tee /etc/modules-load.d/moonshine.conf > /dev/null
     {{ auth }} systemctl restart systemd-modules-load.service
     echo change | {{ auth }} tee /sys/class/misc/uinput/uevent /sys/class/misc/uhid/uevent > /dev/null
@@ -109,7 +106,7 @@ setup-selinux:
     set -euxo pipefail
     build=$(mktemp -d)
     trap 'rm -rf "$build"' EXIT
-    cp {{ module_directory() }}/moonshine/selinux/moonshine/* {{ module_directory() }}/moonshine/selinux/apps/*.cil \
+    cp {{ module_directory() }}/selinux/moonshine/* {{ module_directory() }}/selinux/apps/*.cil \
         /usr/share/udica/templates/base_container.cil /usr/share/udica/templates/net_container.cil "$build/"
     make -s -C "$build" -f /usr/share/selinux/devel/Makefile moonshine.pp
     {{ auth_shell }} semodule -i "$build/moonshine.pp" "$build"/*.cil
@@ -126,8 +123,8 @@ setup-selinux:
 # to rerun. A Steam started before the mount doesn't see the disk anyway.
 # Games disk: mounted at /var/mnt/games/<name> with options for its filesystem and disk, added to Steam
 add-games-disk name device src="":
-    {{ auth_shell }} bash {{ module_directory() }}/moonshine/scripts/games-disk.sh {{ quote(name) }} {{ quote(device) }} {{ if src == "" { "" } else { quote(src) } }}
-    {{ auth_shell }} bash {{ module_directory() }}/moonshine/scripts/steam-library.sh {{ quote(name) }} "{{ svc_home }}/.local/share/containers/storage/volumes/moonshine-steam-home-vol/_data/.local/share/Steam"
+    {{ auth_shell }} bash {{ module_directory() }}/scripts/games-disk.sh {{ quote(name) }} {{ quote(device) }} {{ if src == "" { "" } else { quote(src) } }}
+    {{ auth_shell }} bash {{ module_directory() }}/scripts/steam-library.sh {{ quote(name) }} "{{ svc_home }}/.local/share/containers/storage/volumes/moonshine-steam-home-vol/_data/.local/share/Steam"
 
 # Only what was just installed is chowned: a recursive chown of the home would
 # flatten the subuid ownership inside the rootless image store. The bus proxy
@@ -142,18 +139,18 @@ add-games-disk name device src="":
 # Deploy the quadlets, the bus proxy, the moonshine config and the Steam launcher
 install:
     {{ auth }} mkdir -p "{{ quadlet_dir }}" "{{ svc_home }}/.config/systemd/user"
-    {{ auth }} cp moonshine/quadlets/moonshine.container moonshine/quadlets/moonshine-runtime.volume \
-        moonshine/quadlets/moonshine-x11.volume moonshine/quadlets/moonshine-steam-home.volume \
-        moonshine/quadlets/moonshine-bus.volume moonshine/quadlets/moonshine-xvfb.container \
-        moonshine/quadlets/moonshine-xvfb.volume nvidia-driver.volume "{{ quadlet_dir }}/"
-    {{ auth }} cp moonshine/quadlets/moonshine-bus-proxy.service "{{ svc_home }}/.config/systemd/user/"
-    {{ auth }} cp container_conf.toml "{{ svc_home }}/{{ user_storage }}"
+    {{ auth }} cp quadlets/moonshine.container quadlets/moonshine-runtime.volume \
+        quadlets/moonshine-x11.volume quadlets/moonshine-steam-home.volume \
+        quadlets/moonshine-bus.volume quadlets/moonshine-xvfb.container \
+        quadlets/moonshine-xvfb.volume ../Wolf/nvidia-driver.volume "{{ quadlet_dir }}/"
+    {{ auth }} cp quadlets/moonshine-bus-proxy.service "{{ svc_home }}/.config/systemd/user/"
+    {{ auth }} cp ../Wolf/container_conf.toml "{{ svc_home }}/{{ user_storage }}"
     {{ auth }} chown -R wolf:wolf "{{ svc_home }}/.config"
-    {{ auth }} install -D -m 0755 moonshine/scripts/moonshine-bus-proxy.py /usr/local/libexec/moonshine-bus-proxy
+    {{ auth }} install -D -m 0755 scripts/moonshine-bus-proxy.py /usr/local/libexec/moonshine-bus-proxy
     {{ auth }} install -d -o root -g wolf -m 0750 /etc/moonshine
     {{ auth }} install -d -o wolf -g wolf -m 0750 /etc/moonshine/state
-    {{ auth }} install -o root -g wolf -m 0640 moonshine/config/moonshine-config.toml /etc/moonshine/config.toml
-    {{ auth }} install -o root -g wolf -m 0750 moonshine/scripts/moonshine-launch-steam.sh /etc/moonshine/launch-steam
+    {{ auth }} install -o root -g wolf -m 0640 config/moonshine-config.toml /etc/moonshine/config.toml
+    {{ auth }} install -o root -g wolf -m 0750 scripts/moonshine-launch-steam.sh /etc/moonshine/launch-steam
     {{ auth }} find /etc/moonshine -maxdepth 1 \( -name cert.pem -o -name key.pem \) -exec mv -n -t /etc/moonshine/state {} +
     {{ auth_shell }} restorecon -RF /etc/moonshine
     {{ auth }} install -d -m 0755 /var/mnt/games

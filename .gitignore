@@ -1,7 +1,7 @@
 *.priv
 *.pub
 *.ctx
-Wolf/moonshine/scripts/__pycache__
+moonshine/scripts/__pycache__
 docs/experiments/
-Wolf/moonshine/sessionbusnotes.md
-Wolf/moonshine/steamsecretsnotes.md
+moonshine/sessionbusnotes.md
+moonshine/steamsecretsnotes.md
