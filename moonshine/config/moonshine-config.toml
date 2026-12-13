@@ -25,6 +25,13 @@ adapt_to_loss = true
 [compositor]
 hdr = false
 
+# The control panel has no login: anyone on its loopback may change the
+# config and add apps, which run as moonshine. Steam shares moonshine's
+# network namespace, so it would be one of them. The config is read-only
+# here anyway, and pairing PINs go to the /pin page on the webserver's port.
+[ui]
+enabled = false
+
 # Moonshine starts every app in its bubblewrap sandbox, in its own container
 # (see bwrap-migration.md).
 [sandbox]
@@ -37,8 +44,8 @@ stop_timeout_secs = 30
 # pre_command uses. SELinux keeps moonshine_app out of both too.
 hide = ["/etc/moonshine/state", "/run/moonshine-bus"]
 
-# Steam: launch-steam moves to moonshine_app, gives Steam its own network
-# namespace and runs it from its own image (scripts/moonshine-launch-steam.sh).
+# Steam: launch-steam moves to moonshine_app and runs Steam from its own image
+# (scripts/moonshine-launch-steam.sh).
 # The pre_command stops Steam between streams (moonshine-steam-idle.service),
 # which shares Steam's home.
 [[application]]

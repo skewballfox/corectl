@@ -36,7 +36,9 @@ ARGS+=("--userns=keep-id:uid=1000,gid=1000" --group-add=keep-groups)
 # plus bwrap's mounts (selinux/apps/bwrap.cil).
 ARGS+=(--cap-drop=ALL --security-opt=no-new-privileges
     --security-opt=label=type:gow_sandbox.process --security-opt=unmask=/proc/*)
-ARGS+=(--network=pasta)
+# A network namespace of its own, without host.containers.internal: as Steam
+# in a stream, which shares moonshine's (moonshine.container)
+ARGS+=("--network=pasta:--no-map-gw,--map-guest-addr,none")
 # steamwebhelper (Chromium) keeps its shared memory in /dev/shm; podman's 64m
 # default leaves it under Chromium's 64MB minimum
 ARGS+=(--shm-size=1g)

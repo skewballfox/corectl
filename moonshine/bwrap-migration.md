@@ -12,8 +12,9 @@ built on it stops working:
 - `--pid=container:moonshine`
 
 The image is built from the fork's `bwrap_patches` branch: upstream `main`
-plus `feat/sandbox-stop-timeout` and `feat/sandbox-hide`. The kcmp fallback
-that `patches` carried is upstream now.
+plus `feat/sandbox-stop-timeout`, `feat/sandbox-hide`,
+`feat/sandbox-devices-without-udev-events` and `perf/video-adaptive-only`.
+The kcmp fallback that `patches` carried is upstream now.
 
 ## Constraint: no loss of security
 
@@ -27,7 +28,7 @@ as moonshine (1000, keep-id). Each of these has to survive the move.
 | Moonshine's key, cert and paired clients | `/etc/moonshine/state` gets its own type, `moonshine_state_t`: moonshine may write it, `moonshine_app` gets nothing. Also `[sandbox] hide` covers it inside the sandbox (fork PR), so the protection doesn't rest only on SELinux. |
 | Steam's files | Steam's image is mounted read-only into the moonshine container (`Mount=type=image`) at `/apps/steam`, not merged into moonshine's image. `launch-steam` runs it as the root of a nested bwrap. |
 | Steam home: moonshine read-only | The home moves from a podman volume to a host directory, `/var/lib/moonshine/steam-home`, labeled `moonshine_steam_home_t`: `moonshine_app` may write it, `moonshine_container` only read it (the scanner). This is the same pattern as `moonshine_games_t`. |
-| Network namespace | `launch-steam` wraps Steam in `pasta --config-net`, so Steam gets its own network namespace as before. Moonshine stays on `Network=host`, so the video path is unchanged. pasta ignores SIGTERM, so it keeps Steam's network up while Steam shuts down (cloud sync); it exits when Steam does. |
+| Network namespace | The whole moonshine container moves to pasta (`Network=pasta`, Moonlight's ports published), and Steam shares its namespace. Steam is off the host's network as before, and moonshine now is too. Steam can't get one of its own inside the sandbox: pasta there maps it to uid 0, which breaks the inner bwrap, and joining a namespace afterwards needs `CAP_SYS_ADMIN`, which the sandbox has dropped (tested). What Steam can reach that it couldn't before is moonshine's loopback: the control panel (no login) is turned off for that reason, and moonshine's other ports are published to the LAN anyway. Both drop `host.containers.internal` (`--map-guest-addr none`). |
 | Devices that create devices (uinput, uhid, cuse) | Moonshine's sandbox leaves them out of the application's `/dev` (`hostdev.rs`), and `moonshine_app` gets no `uhid_device_t` or cuse rules. `/dev/uinput` in the sandbox is moonshine's CUSE proxy, labeled `moonshine_uinput_device_t` (moonshine.fc). |
 | PID namespace | The sandbox's own PID namespace. Moonshine sees the app's `/proc`, as it does today through `--pid=container:moonshine`. |
 
@@ -43,19 +44,30 @@ What changes knowingly:
 - **Steam's sessions get Steam Input's virtual controllers**, through the
   CUSE proxy. The devices are tagged `phys=moonshine/...`, so the udev rules
   keep them on seat9 and off libinput.
+- **Moonshine gets no udev events** in its own network namespace. The fork's
+  `feat/sandbox-devices-without-udev-events` covers it: the uinput proxy
+  announces Steam Input's devices, an inotify watch removes deleted nodes,
+  and a node is ready once moonshine may open it (no `/run/udev` needed).
+- **No mDNS:** Moonlight adds the host by address.
+- **No control panel** (`[ui] enabled = false`). It could only show status:
+  the config is read-only. Pairing PINs go to `/pin` on port 47989.
+- **The stream goes through pasta.** Expect a few % of a core at high
+  bitrates. Measure with the e2e bench before and after.
 
 ## Steps
 
 1. **Images.**
    - `moonshine.Dockerfile`: build from `bwrap_patches`. Build deps follow
      upstream CI (no libevdev, libc++ or pulseaudio-libs-devel any more).
-     Runtime adds `bubblewrap`, `passt` and `dbus-tools` (dbus-send for the
+     Runtime adds `bubblewrap` and `dbus-tools` (dbus-send for the
      pre-command) and drops `libevdev`.
    - `steam.Dockerfile`: unchanged apart from the runtime dir and the lock.
    - Both put moonshine's runtime dir at `/run/moonshine-runtime`, not
      `/run/moonshine`: the sandbox puts its Steam helpers in
      `/run/moonshine/bin`, which would land in the shared volume.
 2. **Quadlet `moonshine.container`:**
+   - `Network=pasta` with Moonlight's ports published, in place of
+     `Network=host`. No `/run/udev`.
    - Mount the Steam image.
    - Add `Volume=/dev:/dev` (in place of the `AddDevice=` lines),
      `Unmask=/proc/*` for bwrap's `/proc`, `ShmSize=1g` (moved from Steam's
@@ -73,12 +85,12 @@ What changes knowingly:
      waits (up to 60 s) until the idle one has exited, and the two never run
      on the same home at once.
 5. **`launch-steam`** (in the sandbox, as `moonshine_app`):
-   `pasta --config-net` → bwrap with `/apps/steam` as `/`, binding:
+   bwrap with `/apps/steam` as `/`, binding:
    - `/dev`, `/proc`
    - the runtime dir and `/tmp/.X11-unix`
    - `/run/host` (SDL's container check)
    - Steam's home, `/mnt/games`, `/usr/nvidia`
-   - generated `resolv.conf` and `hosts` files for pasta's DNS forward
+   - the container's `resolv.conf` and `hosts`
 
    It sets the environment that the Steam image's `ENV` set: bwrap doesn't
    read image config.
@@ -112,6 +124,9 @@ What changes knowingly:
 ## Testing
 
 Done before this branch:
+- pasta inside the sandbox fails both ways (see the network row above).
+- podman accepts `pasta:--no-map-gw,--map-guest-addr,none` with published
+  ports.
 - Nested bwrap in a rootless keep-id container works with
   `label=type:gow_sandbox.process` and `unmask=/proc/*`, and fails without
   either.
@@ -121,6 +136,8 @@ Not tested yet, needs the deploy on this host (`just moonshine setup`):
 - the SELinux transition and the new types: expect AVCs to finish the rules
   from, as `gow_sandbox.cil` says of itself
 - the device helper's `setns`, `open_tree` and `move_mount` in the container
-- pasta in the sandbox (`/dev/net/tun`, `tun_socket`)
+- the clients' addresses through pasta (moonshine streams back to them), and
+  the stream's cost and latency through it
+- Steam Input's devices and pad removal without udev events
 - the idle Steam handover
 - pads hotplugging into Steam

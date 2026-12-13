@@ -57,7 +57,7 @@
 
 	; The app's /proc entries: moonshine finds a window's game by walking
 	; /proc/<pid>/stat and cmdline, and the device helper enters the mount
-	; namespaces of the app's own sandboxes (pasta, the launcher's bwrap,
+	; namespaces of the app's own sandboxes (the launcher's bwrap,
 	; pressure-vessel) to add pads there. One way only: the app gets nothing
 	; of moonshine's.
 	(allow process moonshine_app.process (dir (getattr search open read)))

@@ -21,9 +21,23 @@ ContainerName=%p
 HostName=%p
 # moonshine.just moonshine_tag
 Image=localhost/moonshine/moonshine:bwrap_patches
-# Moonshine's streams. Steam, which moonshine starts in its sandbox in this
-# container, gets a network namespace of its own from pasta (launch-steam).
-Network=host
+# Moonshine and Steam (in moonshine's sandbox) share a network namespace of
+# their own, as the Steam container had: neither listens on the host's
+# addresses or reaches the host's loopback. No host.containers.internal
+# either (--map-guest-addr none): nothing here needs the host over the
+# network. pasta copies the host's address and keeps the clients' addresses,
+# which moonshine streams back to. No mDNS: Moonlight finds the host only by
+# address (Tailscale carries no mDNS anyway).
+Network=pasta:--no-map-gw,--map-guest-addr,none
+# Moonlight's ports (the same as setup-firewall). Not the control panel's
+# (47990): the config turns it off, it has no login and Steam would share its
+# loopback.
+PublishPort=47984:47984/tcp
+PublishPort=47989:47989/tcp
+PublishPort=48010:48010/tcp
+PublishPort=47998:47998/udp
+PublishPort=47999:47999/udp
+PublishPort=48000:48000/udp
 # On stop, moonshine stops the stream's app: up to [sandbox] stop_timeout_secs
 # (30) for the app plus 3 s for the sandbox. podman's default SIGKILL after
 # 10 s would cut Steam's shutdown (and its saves) short.
@@ -53,8 +67,10 @@ ShmSize=1g
 # device helper binds them into the sandbox from here. Rootless podman has no
 # device cgroup either way: file mode (wolf, render, wolf-input) and the
 # SELinux types decide what opens.
+# No /run/udev: in its own network namespace moonshine gets no udev events,
+# and it doesn't need the database either (fork PR
+# feat/sandbox-devices-without-udev-events).
 Volume=/dev:/dev
-Volume=/run/udev:/run/udev:ro
 Volume=nvidia-driver-vol:/usr/nvidia:ro
 
 # Config and the Steam launcher, read-only: launch-steam's label is the

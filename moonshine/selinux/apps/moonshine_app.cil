@@ -28,9 +28,4 @@
 	(allow process moonshine_uinput_device_t (chr_file (getattr open read write ioctl)))
 	; The pads' hidraw nodes (SDL and Steam read PlayStation and Switch pads there)
 	(allow process moonshine_pad_device_t (chr_file (getattr open read write ioctl)))
-
-	; pasta: Steam's own network namespace, through /dev/net/tun
-	(allow process tun_tap_device_t (chr_file (getattr open read write ioctl)))
-	(allow process self (tun_socket (create)))
-	(allow process self (cap_userns (net_admin net_raw sys_admin)))
 )

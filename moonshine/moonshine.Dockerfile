@@ -45,16 +45,16 @@ FROM $BASE_IMAGE AS runner
 # Runtime deps follow the upstream rpm (nfpm.yaml) plus what fedora-minimal
 # leaves out: Vulkan loader, EGL/glvnd for smithay's GLES renderer. GPU
 # userspace for NVIDIA comes from nvidia-driver-vol at /usr/nvidia.
-# bubblewrap: moonshine starts every app in its sandbox. For the Steam
-# launcher (scripts/moonshine-launch-steam.sh): passt (pasta, Steam's network
-# namespace) and bubblewrap again (Steam's image as its root). dbus-tools:
+# bubblewrap: moonshine starts every app in its sandbox, and the Steam
+# launcher (scripts/moonshine-launch-steam.sh) runs Steam's image as the root
+# of another one. dbus-tools:
 # dbus-send, for the Steam app's pre_command (scripts/moonshine-stop-idle-steam.sh).
 # No systemd: the sandbox then gives apps no user manager of their own,
 # which Steam doesn't need (and which would need a delegated cgroup).
 RUN dnf -y install --setopt=install_weak_deps=False \
         opus libxkbcommon mesa-libgbm mesa-libEGL libglvnd-egl \
         libwayland-client libwayland-server vulkan-loader xorg-x11-server-Xwayland \
-        bubblewrap passt dbus-tools shadow-utils \
+        bubblewrap dbus-tools shadow-utils \
     && dnf clean all \
     && useradd --uid 1000 --user-group --no-create-home --home-dir /etc/moonshine moonshine
 
