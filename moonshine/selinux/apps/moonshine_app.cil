@@ -1,0 +1,31 @@
+; Steam in a stream: what the Steam launcher (/etc/moonshine/launch-steam,
+; moonshine_app_exec_t) runs as, in moonshine's sandbox in the moonshine
+; container. moonshine_container moves to it when the sandbox runs the
+; launcher (moonshine_container.cil).
+;
+; gow_sandbox (the Steam container's type before: GPU, bwrap's mounts, the
+; game libraries, Steam's home, the pads' input nodes) plus what a process in
+; moonshine's sandbox needs of moonshine. Not moonshine's state
+; (moonshine_state_t), uhid, CUSE or the bus proxy.
+;
+; Not yet run: finish it from the AVCs of a real launch (just moonshine logs).
+(block moonshine_app
+	(blockinherit gow_sandbox)
+
+	(allow process moonshine_app_exec_t (file (entrypoint getattr open read execute map ioctl)))
+
+	; The sandbox's init (still moonshine_container) is its parent: the output
+	; pipes it inherits, SIGCHLD when it exits
+	(allow process moonshine_container.process (fd (use)))
+	(allow process moonshine_container.process (fifo_file (getattr read write append ioctl)))
+	(allow process moonshine_container.process (process (sigchld)))
+
+	; Moonshine's Wayland, PulseAudio and Xwayland sockets
+	(allow process moonshine_container.process (unix_stream_socket (connectto)))
+
+	; /dev/uinput in the sandbox: moonshine's CUSE proxy, which tags what
+	; Steam Input creates as the stream's (85-moonshine.rules)
+	(allow process moonshine_uinput_device_t (chr_file (getattr open read write ioctl)))
+	; The pads' hidraw nodes (SDL and Steam read PlayStation and Switch pads there)
+	(allow process moonshine_pad_device_t (chr_file (getattr open read write ioctl)))
+)

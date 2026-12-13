@@ -1,35 +1,66 @@
-; Moonshine's own container: gpu_container (apps/gpu_container.cil) plus the bus
-; proxy's socket, the one peer outside the container it may connect to
-; (moonshine.te). No other container type may reach the proxy.
+; Moonshine's own container: gpu_container (apps/gpu_container.cil) plus
+; bwrap's mounts (moonshine starts every app in its bubblewrap sandbox), the
+; devices it makes pads and proxies with, its own state, and the move to
+; moonshine_app when the sandbox runs the Steam launcher.
 ;
 ; Use: SecurityLabelType=moonshine_container.process
 (block moonshine_container
 	(blockinherit gpu_container)
+	(blockinherit bwrap_mounts)
 
+	; The bus proxy's socket, the one peer outside the container it may
+	; connect to (moonshine.te), for the Steam app's pre_command.
 	(allow process moonshine_bus_t (unix_stream_socket (connectto)))
 
-	; The app container (moonshine-launch-steam.sh) connects to moonshine's
-	; Wayland, Xwayland and PulseAudio sockets in the shared volumes. Only
-	; connectto: no file, dir or process access to moonshine.
-	(allow gow_sandbox.process process (unix_stream_socket (connectto)))
-
-	; Moonshine (window → game, by walking /proc/<pid>/stat and cmdline) and
-	; Xwayland (client cmdline) read the app's /proc entries in the shared PID
-	; namespace. One way only: the app gets nothing of moonshine's.
-	; Denied silently otherwise (dontaudit).
-	(allow process gow_sandbox.process (dir (getattr search)))
-	(allow process gow_sandbox.process (file (getattr open read)))
-
-	; /dev/uinput and /dev/uhid, for the virtual pads, keyboard and mouse.
-	; /dev/uinput shares event_device_t with /dev/input/event*, but only the
-	; nodes in the quadlet's AddDevice= exist in the container.
+	; /dev/uinput (keyboard, mouse, and what the proxies forward) and
+	; /dev/uhid (the pads). /dev/uinput shares event_device_t with
+	; /dev/input/event*, which file mode keeps to moonshine's pads.
 	(allow process event_device_t (chr_file (getattr open read write ioctl)))
 	(allow process uhid_device_t (chr_file (getattr open read write ioctl)))
+	; The uinput proxy for the sandbox: a CUSE device per session
+	(allow process moonshine_cuse_device_t (chr_file (getattr open read write ioctl)))
+	(allow process moonshine_uinput_device_t (chr_file (getattr open read write ioctl)))
+	; The device helper binds the pads' hidraw nodes into the sandbox
+	(allow process moonshine_pad_device_t (chr_file (getattr open read write ioctl)))
 
-	; The Steam scanner reads the game libraries' manifests (libraryfolders.vdf,
-	; appmanifest_*.acf). Read-only: Steam's container installs the games, and
+	; Its key, certificate and paired clients. mounton: the sandbox hides the
+	; folder with a tmpfs ([sandbox] hide).
+	(allow process moonshine_state_t (dir (getattr open read search write add_name remove_name
+		create rename setattr lock ioctl watch mounton)))
+	(allow process moonshine_state_t (file (getattr open read write append create unlink rename
+		setattr lock ioctl)))
+
+	; Steam's home, read-only: the Steam scanner (installed games, box art).
+	; Steam writes it (gow_sandbox, moonshine_app).
+	(allow process moonshine_steam_home_t (dir (getattr open read search)))
+	(allow process moonshine_steam_home_t (file (getattr open read)))
+	(allow process moonshine_steam_home_t (lnk_file (getattr read)))
+
+	; The game libraries, read-only: the Steam scanner reads their manifests
+	; (libraryfolders.vdf, appmanifest_*.acf). Steam installs the games, and
 	; write access to them would be code execution in it.
 	(allow process moonshine_games_t (dir (getattr open read search)))
 	(allow process moonshine_games_t (file (getattr open read)))
 	(allow process moonshine_games_t (lnk_file (getattr read)))
+
+	; The sandbox's init runs the Steam launcher, which moves it to
+	; moonshine_app. bwrap sets no-new-privileges and mounts nosuid, and a
+	; type change under either needs its own permission.
+	(allow process moonshine_app_exec_t (file (getattr open read execute map)))
+	(typetransition process moonshine_app_exec_t process moonshine_app.process)
+	(allow process moonshine_app.process (process (transition)))
+	(allow process moonshine_app.process (process2 (nnp_transition nosuid_transition)))
+
+	; Stopping the app: the init sends SIGTERM, then SIGKILL, to every process
+	; in the sandbox; moonshine sends them to the init.
+	(allow process moonshine_app.process (process (signal sigkill signull)))
+
+	; The app's /proc entries: moonshine finds a window's game by walking
+	; /proc/<pid>/stat and cmdline, and the device helper enters the mount
+	; namespaces of the app's own sandboxes (the launcher's bwrap,
+	; pressure-vessel) to add pads there. One way only: the app gets nothing
+	; of moonshine's.
+	(allow process moonshine_app.process (dir (getattr search open read)))
+	(allow process moonshine_app.process (file (getattr open read)))
+	(allow process moonshine_app.process (lnk_file (getattr read)))
 )

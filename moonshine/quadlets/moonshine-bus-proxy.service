@@ -1,6 +1,6 @@
 # Installed in the service user's ~/.config/systemd/user. The moonshine
-# container's only D-Bus: filters its calls to systemd --user, see
-# scripts/moonshine-bus-proxy.py. The socket goes in moonshine-bus-vol, which
+# container's only D-Bus: lets the Steam app's pre_command stop Steam between
+# streams and nothing else, see scripts/moonshine-bus-proxy.py. The socket goes in moonshine-bus-vol, which
 # moonshine.container mounts at /run/moonshine-bus.
 [Unit]
 Description=Filtering D-Bus proxy for moonshine

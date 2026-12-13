@@ -1,5 +1,7 @@
 [Unit]
 Description=Headless X server for Steam between streams (moonshine)
+# Started by steam-idle; stops with it
+PartOf=moonshine-steam-idle.service
 
 [Service]
 Restart=on-failure
@@ -22,4 +24,4 @@ SecurityLabelType=moonshine_xvfb.process
 Network=none
 Volume=moonshine-xvfb.volume:/tmp/.X11-unix
 
-# No [Install] section: launch-steam starts it when Steam runs without a stream.
+# No [Install] section: steam-idle starts it.

@@ -1,6 +1,16 @@
 # Moonshine config, launcher and state, mounted into the moonshine container.
 # Labeled here: rootless podman cannot relabel (:z) the root-owned files.
 /etc/moonshine(/.*)?	gen_context(system_u:object_r:container_file_t,s0)
+# Moonshine's key, certificate and paired clients: moonshine only (moonshine.te)
+/etc/moonshine/state(/.*)?	gen_context(system_u:object_r:moonshine_state_t,s0)
+# The Steam launcher: the entrypoint to moonshine_app
+/etc/moonshine/launch-steam	--	gen_context(system_u:object_r:moonshine_app_exec_t,s0)
+# Steam's home: Steam writes it, moonshine reads it
+/var/lib/moonshine	-d	gen_context(system_u:object_r:container_file_t,s0)
+/var/lib/moonshine/steam-home(/.*)?	gen_context(system_u:object_r:moonshine_steam_home_t,s0)
+# CUSE and moonshine's uinput proxies (udev labels new nodes from here)
+/dev/cuse	-c	gen_context(system_u:object_r:moonshine_cuse_device_t,s0)
+/dev/moonshine-uinput-.*	-c	gen_context(system_u:object_r:moonshine_uinput_device_t,s0)
 # Where the games disks are mounted, and their mountpoints (moonshine.te).
 # The disks' own files take the type from their context= mount option.
 # Written as /mnt: file_contexts.subs_dist maps /var/mnt to /mnt before

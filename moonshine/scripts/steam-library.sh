@@ -5,16 +5,17 @@
 # a gamescope session with a desktop to switch to), so the entry is written
 # here instead.
 #
-# Usage (as root): steam-library.sh <name> <steam dir>
-# <name> is the library under /var/mnt/games (games-disk.sh); <steam dir> is
-# Steam's install in the volume, as the host sees it. Re-running is safe: a
-# library already listed is left alone.
+# Usage (as root): steam-library.sh <name> <steam home>
+# <name> is the library under /var/mnt/games (games-disk.sh); <steam home> is
+# Steam's home as the host sees it (/var/lib/moonshine/steam-home).
+# Re-running is safe: a library already listed is left alone.
 set -euo pipefail
 
 die() { echo "$*" >&2; exit 1; }
 
 name=$1
-steam=$2
+home=$2
+steam=$home/.local/share/Steam
 # Paths as the Steam container sees them (moonshine-launch-steam.sh)
 path=/mnt/games/$name
 root=/home/retro/.local/share/Steam
@@ -29,10 +30,11 @@ grep -qE "^\s*\"path\"\s+\"$path\"\s*\$" "$vdf" 2> /dev/null && { echo "$path is
 
 # Before the install exists, Steam's bootstrap would find a half-made one
 [ -e "$steam/steam.sh" ] || die "Steam isn't installed in its volume yet: start it once (just moonshine update-steam), then rerun"
-# Steam rewrites the file from memory when it exits, dropping the entry
-running=$(runuser -u wolf -- env XDG_RUNTIME_DIR="/run/user/$(id -u wolf)" podman ps -q --filter name=^moonshine-steam\$) \
-    || die "can't ask podman whether Steam is running"
-[ -z "$running" ] || die "Steam is running and would overwrite the change: stop it (just moonshine stop), then rerun"
+# Steam rewrites the file from memory when it exits, dropping the entry.
+# steam-entrypoint holds this lock while any Steam runs on the home, in a
+# stream (moonshine's sandbox) or between streams (its own container).
+runuser -u wolf -- flock -n "$home/.moonshine-steam.lock" true \
+    || die "Steam is running and would overwrite the change: stop it (just moonshine stop), then rerun"
 
 # One library's entry. Steam names each library by a random 64-bit contentid
 # (also in the library's own libraryfolder.vdf, which Steam writes).

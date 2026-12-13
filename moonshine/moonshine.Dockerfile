@@ -3,9 +3,9 @@ ARG FEDORA_VERSION=44
 # together with FEDORA_VERSION (skopeo inspect --raw docker://... | sha256sum)
 ARG FEDORA_DIGEST=sha256:6f263feab9835fa01d3f8a944827da527aadbf1fee5ead10ad9b892b60d14608
 ARG BASE_IMAGE=registry.fedoraproject.org/fedora-minimal:${FEDORA_VERSION}@${FEDORA_DIGEST}
-# Built from the fork's `patches` branch by default (see moonshine.just)
+# Built from the fork's `bwrap_patches` branch by default (see moonshine.just)
 ARG MOONSHINE_REPO=https://github.com/skewballfox/moonshine.git
-ARG MOONSHINE_REF=patches
+ARG MOONSHINE_REF=bwrap_patches
 # Moonshine (https://github.com/hgaiser/moonshine): Moonlight server with its
 # own headless compositor, Vulkan Video encoder and built-in PulseAudio server.
 # UBI 10 lacks libevdev, Xwayland and every -devel package moonshine needs
@@ -14,13 +14,13 @@ ARG MOONSHINE_REF=patches
 ########################################################
 # Stage 1: build moonshine and ferriscope's Vulkan WSI layer
 FROM $BASE_IMAGE AS builder
-# Build deps follow upstream CI (.github/actions/install-dependencies) and
-# nix/package.nix: inputtino-sys links libc++ and runs bindgen (libclang),
-# aws-lc-sys and inputtino-sys build C/C++ through cmake.
+# Build deps follow upstream CI (.github/actions/install-dependencies): since
+# moonshine makes its gamepads with its own uhid code, there's no inputtino,
+# libevdev or libc++ any more. aws-lc-sys builds C through cmake and bindgen
+# (libclang).
 RUN dnf -y install --setopt=install_weak_deps=False \
         git gcc gcc-c++ clang clang-devel cmake make rust cargo pkgconf-pkg-config \
-        libcxx-devel libcxxabi-devel libdrm-devel libevdev-devel mesa-libgbm-devel \
-        opus-devel wayland-devel libxkbcommon-devel pulseaudio-libs-devel vulkan-loader-devel jq \
+        libdrm-devel mesa-libgbm-devel opus-devel wayland-devel libxkbcommon-devel jq \
     && dnf clean all
 
 ARG MOONSHINE_REPO
@@ -43,22 +43,28 @@ RUN cargo build --release --locked \
 # Stage 2: runtime
 FROM $BASE_IMAGE AS runner
 # Runtime deps follow the upstream rpm (nfpm.yaml) plus what fedora-minimal
-# leaves out: Vulkan loader, EGL/glvnd for smithay's GLES renderer. (libc++
-# is build-only: the binary links libstdc++.) GPU userspace for NVIDIA comes
-# from nvidia-driver-vol at /usr/nvidia.
+# leaves out: Vulkan loader, EGL/glvnd for smithay's GLES renderer. GPU
+# userspace for NVIDIA comes from nvidia-driver-vol at /usr/nvidia.
+# bubblewrap: moonshine starts every app in its sandbox, and the Steam
+# launcher (scripts/moonshine-launch-steam.sh) runs Steam's image as the root
+# of another one. dbus-tools:
+# dbus-send, for the Steam app's pre_command (scripts/moonshine-stop-idle-steam.sh).
+# No systemd: the sandbox then gives apps no user manager of their own,
+# which Steam doesn't need (and which would need a delegated cgroup).
 RUN dnf -y install --setopt=install_weak_deps=False \
-        opus libevdev libxkbcommon mesa-libgbm mesa-libEGL libglvnd-egl \
+        opus libxkbcommon mesa-libgbm mesa-libEGL libglvnd-egl \
         libwayland-client libwayland-server vulkan-loader xorg-x11-server-Xwayland \
-        pulseaudio-libs shadow-utils \
+        bubblewrap dbus-tools shadow-utils \
     && dnf clean all \
     && useradd --uid 1000 --user-group --no-create-home --home-dir /etc/moonshine moonshine
 
 COPY --from=builder /out/ /
 
-# Moonshine puts its Wayland socket and PulseAudio socket here, and the app
-# container mounts the same volume at the same path (moonshine.container).
-# Paired clients go in XDG_DATA_HOME/moonshine, next to the config and keys.
-ENV XDG_RUNTIME_DIR=/run/moonshine \
+# Moonshine puts its Wayland socket and PulseAudio socket here
+# (moonshine-runtime.volume). Not /run/moonshine: the sandbox puts its Steam
+# helpers in /run/moonshine/bin. Paired clients go in XDG_DATA_HOME/moonshine,
+# next to the config and keys.
+ENV XDG_RUNTIME_DIR=/run/moonshine-runtime \
     XDG_DATA_HOME=/etc/moonshine/state \
     MOONSHINE_LOG=moonshine=info
 

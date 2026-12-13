@@ -1,0 +1,17 @@
+# Installed in the service user's ~/.config/systemd/user. Steam between
+# streams (`just moonshine update-steam`): see scripts/moonshine-steam-idle.sh.
+# The Steam app's pre_command stops it through moonshine-bus-proxy, the one
+# call the proxy allows.
+[Unit]
+Description=Steam between streams (moonshine)
+
+[Service]
+ExecStart=/etc/moonshine/steam-idle
+# podman stops Steam itself: SIGTERM (steam-entrypoint asks Steam to shut
+# down), SIGKILL after 30 s, through a live conmon. podman run (ExecStart)
+# then exits with the container.
+ExecStop=/usr/bin/podman stop --ignore --time 30 moonshine-steam-idle
+# Above podman's 30 s, so podman's own SIGKILL comes first
+TimeoutStopSec=45
+
+# No [Install] section: started on demand.

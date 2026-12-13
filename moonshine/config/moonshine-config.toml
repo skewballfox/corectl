@@ -17,31 +17,55 @@ private_key = "/etc/moonshine/state/key.pem"
 # table must spell them out (these are moonshine's defaults)
 port = 47998
 fec_percentage = 20
-# Lower the frame rate while the client reports losses (off upstream, PR #259):
-# frames that arrive whole beat full-rate frames that break on a slow link
+# Lower the frame rate while the client reports losses (fork branch
+# perf/video-adaptive-only, in bwrap_patches; upstream PR #259): frames that
+# arrive whole beat full-rate frames that break on a slow link
 adapt_to_loss = true
 
 [compositor]
 hdr = false
-# gamescope's -e: Steam drives the virtual connectors and window filtering
-steam_mode = true
 
-# Steam runs in its own container; see scripts/moonshine-launch-steam.sh for why the
-# command is a script in /etc/moonshine
+# The control panel has no login: anyone on its loopback may change the
+# config and add apps, which run as moonshine. Steam shares moonshine's
+# network namespace, so it would be one of them. The config is read-only
+# here anyway, and pairing PINs go to the /pin page on the webserver's port.
+[ui]
+enabled = false
+
+# Moonshine starts every app in its bubblewrap sandbox, in its own container
+# (see bwrap-migration.md).
+[sandbox]
+# Steam with a running game can take longer than the default 5 s to shut
+# down and save: the init sends SIGKILL after this (fork PR
+# feat/sandbox-stop-timeout).
+stop_timeout_secs = 30
+# Out of the apps' sight (fork PR feat/sandbox-hide): moonshine's key,
+# certificate and paired clients, and the bus proxy's socket, which only the
+# pre_command uses. SELinux keeps moonshine_app out of both too.
+hide = ["/etc/moonshine/state", "/run/moonshine-bus"]
+
+# Steam: launch-steam moves to moonshine_app and runs Steam from its own image
+# (scripts/moonshine-launch-steam.sh).
+# The pre_command stops Steam between streams (moonshine-steam-idle.service),
+# which shares Steam's home.
 [[application]]
 title = "Steam"
 command = ["/etc/moonshine/launch-steam", "-bigpicture"]
+pre_command = [["/etc/moonshine/stop-idle-steam"]]
+# gamescope's -e: Steam drives the virtual connectors and window filtering
+steam_integration = true
 # The first start downloads and updates the Steam client
 launch_timeout_secs = 30
 stdout = "journal"
 stderr = "journal"
 
-# One app per installed game. Steam's home is mounted read-only into the
-# moonshine container at the same path as in the Steam container.
+# One app per installed game. Steam's home is mounted read-only (by SELinux
+# type) into the moonshine container at the same path Steam uses.
 [[application_scanner]]
 type = "steam"
 library = "/home/retro/.local/share/Steam"
 command = ["/etc/moonshine/launch-steam", "-bigpicture", "steam://rungameid/{game_id}"]
+pre_command = [["/etc/moonshine/stop-idle-steam"]]
 launch_timeout_secs = 30
 stdout = "journal"
 stderr = "journal"
