@@ -138,12 +138,14 @@ add-games-disk name device src="":
 # next start to use the current driver image. Keeps the Steam home.
 # Deploy the quadlets, the bus proxy, the moonshine config and the Steam launcher
 install:
-    {{ auth }} mkdir -p "{{ quadlet_dir }}" "{{ svc_home }}/.config/systemd/user"
+    {{ auth }} mkdir -p "{{ quadlet_dir }}" "{{ svc_home }}/.config/systemd/user/moonshine-session.service.d"
     {{ auth }} cp quadlets/moonshine.container quadlets/moonshine-runtime.volume \
         quadlets/moonshine-x11.volume quadlets/moonshine-steam-home.volume \
         quadlets/moonshine-bus.volume quadlets/moonshine-xvfb.container \
         quadlets/moonshine-xvfb.volume ../Wolf/nvidia-driver.volume "{{ quadlet_dir }}/"
     {{ auth }} cp quadlets/moonshine-bus-proxy.service "{{ svc_home }}/.config/systemd/user/"
+    {{ auth }} cp quadlets/moonshine-session.service.d/stop-steam.conf \
+        "{{ svc_home }}/.config/systemd/user/moonshine-session.service.d/"
     {{ auth }} cp ../Wolf/container_conf.toml "{{ svc_home }}/{{ user_storage }}"
     {{ auth }} chown -R wolf:wolf "{{ svc_home }}/.config"
     {{ auth }} install -D -m 0755 scripts/moonshine-bus-proxy.py /usr/local/libexec/moonshine-bus-proxy

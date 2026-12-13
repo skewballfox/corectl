@@ -12,6 +12,15 @@ port_https = 47984
 certificate = "/etc/moonshine/state/cert.pem"
 private_key = "/etc/moonshine/state/key.pem"
 
+[stream.video]
+# port and fec_percentage have no per-field serde default, so a [stream.video]
+# table must spell them out (these are moonshine's defaults)
+port = 47998
+fec_percentage = 20
+# Lower the frame rate while the client reports losses (off upstream, PR #259):
+# frames that arrive whole beat full-rate frames that break on a slow link
+adapt_to_loss = true
+
 [compositor]
 hdr = false
 # gamescope's -e: Steam drives the virtual connectors and window filtering

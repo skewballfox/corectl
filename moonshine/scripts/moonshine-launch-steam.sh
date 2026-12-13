@@ -27,7 +27,13 @@ if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     session=true
     # A Steam from between streams: let it shut down and save, which
     # --replace's 10 s may not. Then its X server isn't needed.
-    podman stop --ignore --time 30 moonshine-steam > /dev/null
+    # A Steam whose conmon was killed (an earlier stream's stop timed out)
+    # makes podman stop exit 125 after stopping it: remove it instead of
+    # failing the launch (moonlight's 503).
+    if ! podman stop --ignore --time 30 moonshine-steam > /dev/null; then
+        echo "podman stop moonshine-steam failed: removing it" >&2
+        podman rm --force --ignore moonshine-steam > /dev/null
+    fi
     systemctl --user stop moonshine-xvfb.service 2> /dev/null || true
 else
     session=false
