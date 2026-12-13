@@ -29,10 +29,8 @@ RUN dnf -y install --setopt=install_weak_deps=False \
     && dnf clean all \
     && useradd --uid 1000 --user-group --create-home retro \
     # Mountpoints for the launcher's bwrap, which can't create them in this
-    # image's read-only root: NVIDIA's userspace, the games disks, the
-    # generated resolv.conf
+    # image's read-only root: NVIDIA's userspace, the games disks
     && mkdir -p /usr/nvidia /mnt/games \
-    && touch /etc/resolv.conf \
     # Steam's bootstrapper asks through zenity dialogs that nobody headless can
     # answer; the rpm requires it, so stub it out (as the GOW image does)
     && ln -sf /usr/bin/true /usr/bin/zenity
@@ -50,6 +48,9 @@ COPY --from=moonshine /usr/lib/ferriscope/libferriscope_wsi.so /usr/lib/ferrisco
 COPY --from=moonshine /usr/share/vulkan/implicit_layer.d/VkLayer_FERRISCOPE_wsi.x86_64.json /usr/share/vulkan/implicit_layer.d/
 
 COPY --chmod=755 scripts/steam-entrypoint.sh /usr/local/bin/steam-entrypoint
+# The mountpoint for the launcher's resolv.conf. A RUN can't make it: buildah
+# binds its own resolv.conf there during RUN, and drops the file afterwards.
+COPY --chmod=644 config/steam-resolv.conf /etc/resolv.conf
 
 # NVIDIA userspace from nvidia-driver-vol at /usr/nvidia (64- and 32-bit)
 ENV LD_LIBRARY_PATH=/usr/nvidia/lib:/usr/nvidia/lib32 \

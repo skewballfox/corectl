@@ -24,6 +24,10 @@
 	; container policy has dontaudit svirt_sandbox_domain mountpoint unmount.
 	(allow process container_file_t (filesystem (unmount)))
 
+	; bwrap's --dev mounts its tmpfs over /dev, which in the moonshine container
+	; is the host's (Volume=/dev:/dev, labeled device_t)
+	(allow process device_t (dir (getattr open read search mounton)))
+
 	; bwrap's new root and /dev are fresh tmpfs mounts it builds and binds into
 	(allow process tmpfs_t (dir (getattr open read search write add_name remove_name create mounton)))
 

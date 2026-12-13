@@ -10,6 +10,8 @@ StartLimitBurst=5
 [Service]
 Restart=on-failure
 RestartSec=5
+# Above podman's StopTimeout, so podman's own SIGKILL comes first
+TimeoutStopSec=60
 # The driver volume must match the loaded kernel module (see wolf/wolf.container)
 ExecStartPre=/bin/sh -c 'want=$(cat /sys/module/nvidia/version); have=$(podman image inspect localhost/gow/nvidia-driver:latest --format "{{.Labels.nvidia_driver_version}}"); [ "$have" = "$want" ] || { echo "nvidia-driver-vol is $have but the kernel module is $want: rebuild and reload the driver image" >&2; exit 1; }'
 
@@ -22,6 +24,10 @@ Image=localhost/moonshine/moonshine:bwrap_patches
 # Moonshine's streams. Steam, which moonshine starts in its sandbox in this
 # container, gets a network namespace of its own from pasta (launch-steam).
 Network=host
+# On stop, moonshine stops the stream's app: up to [sandbox] stop_timeout_secs
+# (30) for the app plus 3 s for the sandbox. podman's default SIGKILL after
+# 10 s would cut Steam's shutdown (and its saves) short.
+StopTimeout=40
 
 # Container `moonshine` (1000) = the host service user, so /etc/moonshine,
 # the shared runtime volumes and the user bus line up. keep-groups passes on
